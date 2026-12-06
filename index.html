@@ -99,6 +99,22 @@ footer a{color:var(--ink)}
 @media(max-width:720px){.rgrid,.two{grid-template-columns:minmax(0,1fr)}.st span{font-size:12px}}
 @media(max-width:600px){.keys{display:none}.st span{display:none}.st.on span{display:block;position:absolute;top:58px;width:auto;white-space:nowrap}.route{padding-bottom:26px}.bar{grid-template-columns:7.5em minmax(0,1fr) 3.6em;font-size:14px}table{font-size:13px}th,td{padding:6px 4px}.stack thead{display:none}.stack tr{display:grid;padding-block:10px;border-bottom:1px solid var(--line)}.stack td{display:flex;justify-content:space-between;gap:12px;border:0;padding:3px 0;text-align:right}.stack td::before{content:attr(data-l);color:var(--muted);text-align:left;flex:none}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.rcols{display:grid;gap:16px;grid-template-columns:repeat(var(--n,2),minmax(0,1fr));margin-top:16px}
+.rcol{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:16px;display:flex;flex-direction:column;gap:10px}
+.alt .rcol{background:var(--bg)}
+.rcol h3{font-size:18px;font-weight:500;margin:0;display:flex;gap:8px;align-items:center;justify-content:space-between;flex-wrap:wrap}
+.rcol pre{min-height:7em;background:var(--bg)}
+.alt .rcol pre{background:var(--panel)}
+.rest{visibility:hidden}
+.caret::after{content:"\258c";color:var(--acc)}
+.rv{visibility:hidden;opacity:0;transition:opacity .35s ease}
+.rv.on{visibility:visible;opacity:1}
+.rw{font-size:clamp(18px,1.8vw,22px);font-weight:500;line-height:1.25;margin:0;overflow-wrap:anywhere}
+.others{margin:6px 0 0;padding:0;list-style:none;font-size:14px;color:var(--muted)}
+.rcol ol.hits li{grid-template-columns:1.6em minmax(0,1fr);font-size:13px;padding:5px 8px}
+.rcol ol.hits li span:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.score{font-size:clamp(26px,3vw,36px);font-weight:500;color:var(--acc);font-variant-numeric:tabular-nums;line-height:1}
+@media(max-width:900px){.rcols{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -117,6 +133,27 @@ footer a{color:var(--ink)}
 </header>
 
 <main>
+<section class="band" id="race" style="padding-top:12px">
+<div class="wrap">
+<h2>Same query, two rewards, side by side</h2>
+<p class="muted">One policy was trained with the standard BM25 reward, the other with count-once BM25. Each column replays that policy's reasoning and its most common rewrite for the query.</p>
+<div class="controls" id="raceChips" role="group" aria-label="Case study"></div>
+<div class="rgrid" style="margin-top:8px">
+<div><div class="label">Query</div><div class="big" id="raceQuery"></div><p id="raceCaption"></p></div>
+<div><div class="label" id="raceRelLabel">The passage it should find</div><p class="note" id="raceRel" style="max-width:none"></p></div>
+</div>
+<div class="controls">
+<button class="btn" id="racePlay">Play</button>
+<button class="btn" id="raceRestart">Restart</button>
+<button class="btn" id="raceSkip">Skip to end</button>
+<button class="chip" id="raceUntrained" aria-pressed="false">Show the untrained model</button>
+<span class="note keys">Keys: <span class="kbd">space</span> play or pause, <span class="kbd">r</span> restart</span>
+</div>
+<div class="rcols" id="raceCols"></div>
+<p class="note" style="margin-top:14px;max-width:none">Sampled at temperature 0.6, 32 samples per query. The rewrite shown is each policy's most common one; the untrained model's samples nearly all differ, so its column shows one sample. Rankings and nDCG@10 are under standard BM25.</p>
+</div>
+</section>
+
 <section class="band" id="rollout" style="padding-top:12px">
 <div class="wrap">
 <div class="controls" id="exChips" role="group" aria-label="Example query"></div>
@@ -413,6 +450,92 @@ fetch('showcase.json').then(r => r.json()).then(d => {
 }).catch(() => { $('#readout').innerHTML = '<p>Could not load showcase.json. Serve this folder over HTTP (python3 -m http.server) rather than opening the file directly.</p>'; });
 fetch('explorer.json').then(r => r.json()).then(d => { ROWS = d; drawTable(); winLoss(); })
   .catch(() => { $('#exTbl').innerHTML = '<tbody><tr><td>Could not load explorer.json.</td></tr></tbody>'; });
+
+/* Race: both policies on one query, typed out side by side from recorded samples */
+const POLICIES = [['untrained', 'Untrained'], ['normal', 'PPO normal'], ['count_once', 'PPO count_once']];
+const CPS = 60, GAP = 600, STAGES = 4;
+const R = {cases: [], i: 0, t: 0, playing: false, last: 0, untrained: false, onDone: null};
+const reduceMotion = matchMedia('(prefers-reduced-motion: reduce)');
+const rCase = () => R.cases[R.i];
+const rVisible = () => POLICIES.filter(([k]) => k !== 'untrained' || R.untrained);
+const thinkMs = p => p.main ? p.main.think.length / CPS * 1000 : 0;
+const raceEnd = () => Math.max(...rVisible().map(([k]) => thinkMs(rCase().policies[k]) + STAGES * GAP));
+
+function raceColHTML(key, name) {
+  const p = rCase().policies[key], m = p.main, n = p.n_samples;
+  const head = `<h3><span>${name}</span><span class="pill">${key === 'untrained' ? 'one sample' : `${n} samples`}</span></h3>`;
+  if (!m) return `<div class="rcol" data-k="${key}">${head}<p>No valid rewrite in ${n} samples.</p></div>`;
+  const count = key === 'untrained' ? 'one sample' : `${m.count} of ${n} samples`;
+  const others = p.others.map(o => `<li><span class="mono">${esc(o.rewrite)}</span>: ${o.count} of ${n}, nDCG@10 ${o.ndcg.toFixed(2)}</li>`).join('');
+  const inTop = m.top.some(h => h.rel);
+  const hits = m.top.length
+    ? `<ol class="hits">${m.top.map((h, i) => `<li class="${h.rel ? 'rel' : ''}"><span class="r">${i + 1}</span><span>${esc(h.text.slice(0, 120))}</span></li>`).join('')}</ol>`
+    : '<p class="note">The search returned nothing.</p>';
+  const errors = p.n_format_errors ? `, ${p.n_format_errors} with a format error` : '';
+  return `<div class="rcol" data-k="${key}">${head}
+    <div><div class="label">Reasoning inside &lt;think&gt;</div><pre><span class="typed caret"></span><span class="rest"></span></pre></div>
+    <div class="rv" data-rv="1"><div class="label">Rewrite sent to BM25, ${count}</div><p class="rw">${esc(m.rewrite)}</p>${others ? `<ul class="others">${others}</ul>` : ''}</div>
+    <div class="rv" data-rv="2"><div class="label">Terms BM25 searches</div><div class="terms" style="margin:4px 0 0">${m.terms.map(t => `<span class="term">${esc(t)}</span>`).join('')}</div></div>
+    <div class="rv" data-rv="3"><div class="label">Top 10${inTop ? ', relevant passage outlined' : ': the relevant passage is not in it'}</div>${hits}</div>
+    <div class="rv" data-rv="4"><div class="label">nDCG@10 of this rewrite</div><div class="score">${m.ndcg.toFixed(2)}</div>
+      <p class="note" style="margin:6px 0 0">Mean of ${n} samples: ${p.mean_ndcg.toFixed(2)}${errors}</p></div>
+  </div>`;
+}
+
+function raceDraw() {
+  for (const [key] of rVisible()) {
+    const p = rCase().policies[key], col = document.querySelector(`#raceCols [data-k="${key}"]`);
+    if (!p.main || !col) continue;
+    const think = p.main.think, n = Math.min(think.length, Math.floor(R.t * CPS / 1000));
+    const typed = col.querySelector('.typed');
+    if (typed.textContent.length !== n) { typed.textContent = think.slice(0, n); col.querySelector('.rest').textContent = think.slice(n); }
+    typed.classList.toggle('caret', n < think.length);
+    const stage = Math.floor((R.t - thinkMs(p)) / GAP);
+    col.querySelectorAll('.rv').forEach(el => el.classList.toggle('on', stage >= +el.dataset.rv));
+  }
+  $('#racePlay').textContent = R.playing ? 'Pause' : R.t >= raceEnd() ? 'Replay' : 'Play';
+}
+
+function raceTick(now) {
+  if (!R.playing) return;
+  // Cap the step so a tab that was in the background resumes where it stopped.
+  R.t += Math.min(100, now - R.last); R.last = now;
+  if (R.t >= raceEnd()) { R.t = raceEnd(); R.playing = false; raceDraw(); if (R.onDone) R.onDone(); return; }
+  raceDraw();
+  requestAnimationFrame(raceTick);
+}
+function racePlay() { if (R.playing) return; if (R.t >= raceEnd()) R.t = 0; R.playing = true; R.last = performance.now(); requestAnimationFrame(raceTick); raceDraw(); }
+function racePause() { R.playing = false; raceDraw(); }
+function raceSkip() { R.playing = false; R.t = raceEnd(); raceDraw(); }
+
+function raceRender({animate = true} = {}) {
+  const c = rCase(), cols = rVisible();
+  $('#raceChips').innerHTML = '<span class="label">Case study</span>' + R.cases.map((x, i) =>
+    `<button class="chip" data-i="${i}" aria-pressed="${i === R.i}">${esc(x.label)}</button>`).join('');
+  $('#raceQuery').textContent = c.query;
+  $('#raceCaption').textContent = c.caption;
+  $('#raceRelLabel').textContent = `The passage it should find (the original query scores nDCG@10 ${c.raw_ndcg.toFixed(2)})`;
+  $('#raceRel').textContent = c.relevant.map(r => r.text.slice(0, 260) + (r.text.length > 260 ? '…' : '')).join(' / ');
+  $('#raceUntrained').setAttribute('aria-pressed', R.untrained);
+  $('#raceCols').style.setProperty('--n', cols.length);
+  $('#raceCols').innerHTML = cols.map(([k, n]) => raceColHTML(k, n)).join('');
+  R.playing = false; R.t = 0;
+  if (animate && !reduceMotion.matches) raceDraw(); else raceSkip();
+}
+function raceLoad(i, opts) { R.i = i; raceRender(opts); }
+
+$('#raceChips').addEventListener('click', ev => { const b = ev.target.closest('[data-i]'); if (b) raceLoad(+b.dataset.i); });
+$('#racePlay').addEventListener('click', () => R.playing ? racePause() : racePlay());
+$('#raceRestart').addEventListener('click', () => { raceRender(); racePlay(); });
+$('#raceSkip').addEventListener('click', raceSkip);
+$('#raceUntrained').addEventListener('click', () => { R.untrained = !R.untrained; raceRender(); });
+document.addEventListener('keydown', ev => {
+  if (ev.target.closest('input,select,textarea,button') || ev.metaKey || ev.ctrlKey || ev.altKey || !R.cases.length) return;
+  if (ev.key === ' ') { R.playing ? racePause() : racePlay(); ev.preventDefault(); }
+  else if (ev.key.toLowerCase() === 'r') { raceRender(); racePlay(); }
+});
+const raceReady = fetch('race.json').then(r => r.json()).then(d => { R.cases = d.cases; raceRender(); })
+  .catch(() => { $('#raceCols').innerHTML = '<p>Could not load race.json. Serve this folder over HTTP (python3 -m http.server) rather than opening the file directly.</p>'; });
 }
 </script>
 </body>
