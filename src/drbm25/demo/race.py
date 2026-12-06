@@ -7,13 +7,16 @@ Ranking, scores and nDCG@10 shown are under standard BM25.
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Final
+
+import pyarrow.parquet as pq
 
 from drbm25.data import Example
 from drbm25.eval.records import SOURCE_ORIGINAL, SOURCE_TRAINED_COUNT_ONCE, SOURCE_TRAINED_NORMAL, SOURCE_UNTRAINED
-from drbm25.eval.sample_db import SampleRow
+from drbm25.eval.sample_db import SCHEMA, SampleRow
 
 TOP_K: Final = 10
 TOP_TEXT_CHARS: Final = 260
@@ -43,7 +46,7 @@ CASE_STUDIES: Final[tuple[CaseStudy, ...]] = (
     CaseStudy(
         "dev-165",
         "Answers the question",
-        "Normal's most common rewrite writes the answer, 'karyotype', into the query.",
+        "Normal's most common rewrite (5 of 32 samples) writes the answer, 'karyotype', into the query.",
     ),
     CaseStudy(
         "dev-1571",
@@ -56,6 +59,27 @@ CASE_STUDIES: Final[tuple[CaseStudy, ...]] = (
         "Normal keeps 'how many'; count-once writes 'number of'.",
     ),
 )
+
+
+_LIST_FIELDS: Final = tuple(field.name for field in SCHEMA if str(field.type).startswith("list"))
+
+
+def read_sample_rows(root: Path, qids: Collection[str]) -> list[SampleRow]:
+    """Rows of the given queries from every ``<root>/<source>/shard-*.parquet``.
+
+    ``sample_db.read_db`` skips shards without a success marker; the Hub copy of the database has
+    none, and only a few of its 458,700 rows are needed here, so the shards are filtered on read.
+    """
+    paths = sorted(root.glob("*/shard-*.parquet"))
+    if not paths:
+        raise FileNotFoundError(f"no shard-*.parquet files under {root}")
+    rows: list[SampleRow] = []
+    for path in paths:
+        table = pq.read_table(path, schema=SCHEMA, filters=[("qid", "in", sorted(qids))])
+        for record in table.to_pylist():
+            values: dict[str, Any] = {k: tuple(v) if k in _LIST_FIELDS else v for k, v in record.items()}
+            rows.append(SampleRow(**values))
+    return rows
 
 
 def summarize_policy(

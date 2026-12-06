@@ -30,3 +30,4 @@ wandb/
 .superpowers/
 coverage.xml
 .coverage.*
+demo/.cache/
