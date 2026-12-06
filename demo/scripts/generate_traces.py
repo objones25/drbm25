@@ -1,81 +1,80 @@
-"""Greedy rollouts (full <think> text) for a handful of showcase queries, with each model.
+"""Greedy rollouts (full <think> text) for the step-by-step queries, with each model.
 
-The provenance jsonl records only the rewrite and think length; this regenerates the whole
-response with the exact training prompt (drbm25/prompt.py == upstream DeepRetrieval sparse prompt).
-Eval used greedy vLLM in bf16; here it is greedy HF in fp16 (GTX 1080 Ti has no bf16), so a
-trace can differ: build_demo_data.py only uses a trained trace whose rewrite matches the record.
+This is how ``demo/traces.json`` was made. It was run once on a teammate's machine (two GTX 1080 Ti)
+and has not been re-run in this repository; only its prompt import and its paths were changed here.
 
-Usage: CUDA_VISIBLE_DEVICES=1 code/.venv/bin/python demo/scripts/generate_traces.py
+The provenance jsonl records only the rewrite and think length; this regenerates the whole response
+with the training prompt (``drbm25.prompt.build_prompt``). Evaluation used greedy vLLM in bf16; this is
+greedy HF transformers in fp16 (a GTX 1080 Ti has no bf16), so a trace can differ, and
+``drbm25.demo.build`` only uses a trained trace whose rewrite equals the recorded one.
+
+Usage:
+    CUDA_VISIBLE_DEVICES=1 python demo/scripts/generate_traces.py \
+        --untrained MODEL_DIR --normal MODEL_DIR --count-once MODEL_DIR \
+        --dev data/msmarco/raw_data/msmarco/msmarco_science/dev.jsonl --out demo/traces.json
 """
+
+import argparse
 import json
 from pathlib import Path
+from typing import Any
 
 import torch
 from safetensors.torch import load_file
 from transformers import AutoConfig, AutoModelForCausalLM, AutoTokenizer
 
-DEMO = Path(__file__).resolve().parents[1]
-MODELS = {
-    "untrained": "/home/lab_admin/models/Qwen2.5-3B-Instruct",
-    "normal": "/home/lab_admin/models/drbm25-qwen2.5-3b-normal",
-    "count_once": "/home/lab_admin/models/drbm25-qwen2.5-3b-count_once",
-}
+from drbm25.data import load_examples
+from drbm25.prompt import build_prompt
+
 QIDS = ["dev-1847", "dev-1976", "dev-355", "dev-663", "dev-1", "dev-7", "dev-8", "dev-4", "dev-225",
-        "dev-1376", "dev-870", "dev-686", "dev-2", "dev-6", "dev-1571", "dev-487"]
-
-PROMPT = (
-    "<|im_start|>system\nYou are a helpful assistant. You first thinks about the reasoning "
-    "process in the mind and then provides the user with the answer.<|im_end|>\n<|im_start|>user\n"
-    "\nYou are a query rewriting expert. Your task is to augment the user query to find "
-    "relevant literature in a corpus with sparse retrieval.\n"
-    "\nShow your work in <think> </think> tags. Your final response must be in JSON format "
-    "within <answer> </answer> tags. For example,\n"
-    '<think>\n[thinking process]\n</think>\n<answer>\n{\n    "query": "...."\n} \n</answer>. \n'
-    'Note: The query should use Boolean operators (AND, OR) and parentheses for grouping terms appropriately."\n'
-    "\nHere's the user query:\n"
-    "{query}"
-    "<|im_end|>\n<|im_start|>assistant\n\nLet me rewrite the query with reasoning. \n<think>\n"
-)
+        "dev-1376", "dev-870", "dev-686", "dev-2", "dev-6", "dev-1571", "dev-487"]  # fmt: skip
+BATCH_SIZE = 8
+MAX_NEW_TOKENS = 350
 
 
-def build_prompt(query):
-    return PROMPT.replace("{query}", query)
-
-
-def load_model(path):
+def load_model(path: Path) -> Any:
     """The published checkpoints' safetensors header has no "format" metadata, which
     transformers 4.47's from_pretrained requires; build from config and load the tensors directly."""
     try:
         return AutoModelForCausalLM.from_pretrained(path, torch_dtype=torch.float16).cuda().eval()
-    except AttributeError:
+    except AttributeError as exc:
         config = AutoConfig.from_pretrained(path)
         model = AutoModelForCausalLM.from_config(config, torch_dtype=torch.float16)
         missing, unexpected = model.load_state_dict(load_file(f"{path}/model.safetensors"), strict=False)
-        assert not unexpected and set(missing) <= {"lm_head.weight"}, (missing, unexpected)
+        if unexpected or not set(missing) <= {"lm_head.weight"}:
+            raise RuntimeError(f"state dict does not match the config: {missing=} {unexpected=}") from exc
         model.tie_weights()
         return model.cuda().eval()
 
 
-def main():
-    scored = {e["qid"]: e for e in json.loads((DEMO / "data/scored.json").read_text())}
-    queries = [scored[q]["query"] for q in QIDS]
-    out = {"prompt_template": PROMPT, "traces": {q: {} for q in QIDS}}
-    for name, path in MODELS.items():
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("--untrained", type=Path, required=True, help="local directory of Qwen2.5-3B-Instruct")
+    parser.add_argument("--normal", type=Path, required=True, help="local directory of drbm25-qwen2.5-3b-normal")
+    parser.add_argument(
+        "--count-once", type=Path, required=True, help="local directory of drbm25-qwen2.5-3b-count_once"
+    )
+    parser.add_argument("--dev", type=Path, required=True, help="msmarco_science/dev.jsonl")
+    parser.add_argument("--out", type=Path, required=True)
+    ns = parser.parse_args()
+    models = {"untrained": ns.untrained, "normal": ns.normal, "count_once": ns.count_once}
+    by_qid = {example.qid: example.query for example in load_examples(ns.dev)}
+    queries = [by_qid[qid] for qid in QIDS]
+    out: dict[str, Any] = {"prompt_template": build_prompt("{query}"), "traces": {qid: {} for qid in QIDS}}
+    for name, path in models.items():
         tok = AutoTokenizer.from_pretrained(path, padding_side="left")
         model = load_model(path)
-        for i in range(0, len(queries), 8):
-            batch = [build_prompt(q) for q in queries[i:i + 8]]
+        for i in range(0, len(queries), BATCH_SIZE):
+            batch = [build_prompt(q) for q in queries[i : i + BATCH_SIZE]]
             enc = tok(batch, return_tensors="pt", padding=True, add_special_tokens=False).to("cuda")
             with torch.no_grad():
-                gen = model.generate(**enc, max_new_tokens=350, do_sample=False,
-                                     pad_token_id=tok.pad_token_id, eos_token_id=tok.eos_token_id)
-            for j, seq in enumerate(gen[:, enc["input_ids"].shape[1]:]):
-                text = tok.decode(seq, skip_special_tokens=True)
-                out["traces"][QIDS[i + j]][name] = text
-                print(f"--- {name} {QIDS[i + j]}\n{text}\n", flush=True)
+                gen = model.generate(**enc, max_new_tokens=MAX_NEW_TOKENS, do_sample=False,
+                                     pad_token_id=tok.pad_token_id, eos_token_id=tok.eos_token_id)  # fmt: skip
+            for j, seq in enumerate(gen[:, enc["input_ids"].shape[1] :]):
+                out["traces"][QIDS[i + j]][name] = tok.decode(seq, skip_special_tokens=True)
         del model
         torch.cuda.empty_cache()
-    (DEMO / "data/traces.json").write_text(json.dumps(out, indent=1))
+    ns.out.write_text(json.dumps(out, indent=1), encoding="utf-8")
 
 
 if __name__ == "__main__":

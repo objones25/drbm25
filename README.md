@@ -15,7 +15,7 @@ the two reach nDCG@10 0.397 and 0.396 (raw query 0.388, untrained model 0.258); 
 scored those rewrites lower than count-once BM25), so the two rewards trained nearly the same thing, but the policies
 still differ in determinism, reasoning template and wording.
 
-Write-up: [report/REPORT.md](report/REPORT.md). Slides: `report/drbm25_results.pptx`.
+Write-up: [report/REPORT.md](report/REPORT.md). Slides: `report/drbm25_results.pptx`. Presentation page: [demo/README.md](demo/README.md).
 
 ## Setup
 

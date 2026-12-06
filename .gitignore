@@ -31,3 +31,4 @@ wandb/
 coverage.xml
 .coverage.*
 demo/.cache/
+demo/video/*.webm
