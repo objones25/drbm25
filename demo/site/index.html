@@ -115,6 +115,11 @@ footer a{color:var(--ink)}
 .rcol ol.hits li span:nth-child(2){white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .score{font-size:clamp(26px,3vw,36px);font-weight:500;color:var(--acc);font-variant-numeric:tabular-nums;line-height:1}
 @media(max-width:900px){.rcols{grid-template-columns:minmax(0,1fr)}}
+.tlthink{min-height:11em}
+.tlrw{min-height:2.6em}
+.legend{display:flex;gap:18px;flex-wrap:wrap;font-size:14px;margin:4px 0}
+.legend i{display:inline-block;width:22px;height:0;border-top:3px solid var(--ink);vertical-align:middle;margin-right:6px}
+.legend i.co{border-top-color:var(--acc)}
 </style>
 </head>
 <body>
@@ -151,6 +156,24 @@ footer a{color:var(--ink)}
 </div>
 <div class="rcols" id="raceCols"></div>
 <p class="note" style="margin-top:14px;max-width:none">Sampled at temperature 0.6, 32 samples per query. The rewrite shown is each policy's most common one; the untrained model's samples nearly all differ, so its column shows one sample. Rankings and nDCG@10 are under standard BM25.</p>
+</div>
+</section>
+
+<section class="band alt" id="timeline">
+<div class="wrap">
+<h2>The same query, at 36 points in training</h2>
+<p class="muted">Every 50 steps each run rewrote the same validation queries greedily and logged the full response. Move the slider to see how each policy's reasoning and rewrite changed.</p>
+<div class="controls" id="tlChips" role="group" aria-label="Validation query"></div>
+<div class="legend" aria-hidden="true"><span><i></i>PPO normal</span><span><i class="co"></i>PPO count_once</span></div>
+<div class="fig" style="min-height:240px"><svg id="tlSvg" role="img" aria-label="Validation nDCG@10 of both runs over training steps"></svg></div>
+<div class="controls" style="margin-top:6px">
+<button class="btn" id="tlPlay">Play</button>
+<label for="tlStep" class="label" style="flex:0 0 auto">Training step</label>
+<div style="flex:1 1 280px"><input type="range" id="tlStep" min="0" max="0" value="0"></div>
+<b id="tlLbl" style="font-variant-numeric:tabular-nums;min-width:9.5em"></b>
+</div>
+<div class="rcols" id="tlCols"></div>
+<p class="note" style="margin-top:14px;max-width:none">Greedy rewrites of 8 validation queries, logged every 50 steps. Validation queries come from the training set, not the test set. Rewards are under standard BM25 for both runs: 0.1 + nDCG@10, 0 when the relevant passage is not in the top 10, and -2 for a format error.</p>
 </div>
 </section>
 
@@ -536,6 +559,69 @@ document.addEventListener('keydown', ev => {
 });
 const raceReady = fetch('race.json').then(r => r.json()).then(d => { R.cases = d.cases; raceRender(); })
   .catch(() => { $('#raceCols').innerHTML = '<p>Could not load race.json. Serve this folder over HTTP (python3 -m http.server) rather than opening the file directly.</p>'; });
+
+/* Training timeline: both runs' greedy validation rewrites at each logged step */
+const TL = {d: null, q: 0, s: 0, timer: null, onDone: null, stepMs: 700};
+const TL_RUNS = [['normal', 'PPO normal', 'var(--ink)'], ['count_once', 'PPO count_once', 'var(--acc)']];
+const tlSvg = $('#tlSvg');
+
+function tlDrawChart() {
+  if (!TL.d) return;
+  const W = tlSvg.clientWidth, H = tlSvg.clientHeight, m = {l: 52, r: 16, t: 12, b: 40}, iw = W - m.l - m.r, ih = H - m.t - m.b;
+  const steps = TL.d.steps, all = TL_RUNS.flatMap(([k]) => TL.d.val[k].map(pt => pt[1]));
+  const lo = Math.floor(Math.min(...all) * 100) / 100, hi = Math.ceil(Math.max(...all) * 100) / 100, sMax = steps[steps.length - 1];
+  const x = st => m.l + st / sMax * iw, y = v => m.t + (1 - (v - lo) / (hi - lo)) * ih;
+  let g = '';
+  for (let v = lo; v <= hi + 1e-9; v += 0.01) g += `<line x1="${m.l}" x2="${W - m.r}" y1="${y(v)}" y2="${y(v)}" stroke="var(--line)"/><text x="${m.l - 8}" y="${y(v) + 4}" text-anchor="end">${v.toFixed(2)}</text>`;
+  for (let st = 0; st <= sMax; st += 250) g += `<text x="${x(st)}" y="${H - m.b + 18}" text-anchor="middle">${st}</text>`;
+  g += `<text x="${m.l + iw / 2}" y="${H - 4}" text-anchor="middle">Training steps</text>`;
+  g += `<text x="${m.l}" y="${m.t + 2}" text-anchor="start">Validation nDCG@10</text>`;
+  const cur = steps[TL.s];
+  g += `<line x1="${x(cur)}" x2="${x(cur)}" y1="${m.t}" y2="${m.t + ih}" stroke="var(--muted)" stroke-dasharray="4 4"/>`;
+  for (const [k, , color] of TL_RUNS) {
+    const pts = TL.d.val[k];
+    g += `<polyline fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" points="${pts.map(pt => `${x(pt[0])},${y(pt[1])}`).join(' ')}"/>`;
+    g += `<circle cx="${x(cur)}" cy="${y(pts[TL.s][1])}" r="6" fill="${color}" stroke="var(--panel)" stroke-width="2"/>`;
+  }
+  tlSvg.innerHTML = g;
+}
+
+function tlRender() {
+  if (!TL.d) return;
+  const d = TL.d, step = d.steps[TL.s];
+  $('#tlChips').innerHTML = '<span class="label">Validation query</span>' + d.queries.map((q, i) =>
+    `<button class="chip" data-i="${i}" aria-pressed="${i === TL.q}" title="${esc(q)}">${esc(q.length > 40 ? q.slice(0, 39) + '…' : q)}</button>`).join('');
+  $('#tlStep').value = TL.s;
+  $('#tlLbl').textContent = `after ${(step + 1).toLocaleString()} steps`;
+  $('#tlPlay').textContent = TL.timer ? 'Pause' : 'Play';
+  $('#tlCols').innerHTML = TL_RUNS.map(([k, name]) => {
+    const e = d.runs[k][TL.s][TL.q];
+    const rewrite = e.format_error ? `<span class="pill bad">Format error: ${esc(e.format_error)}</span>` : esc(e.rewrite);
+    return `<div class="rcol"><h3><span>${name}</span><span class="pill">validation nDCG@10 ${d.val[k][TL.s][1].toFixed(3)}</span></h3>
+      <div class="label" style="margin:0">Query: ${esc(d.queries[TL.q])}</div>
+      <div><div class="label">Reasoning inside &lt;think&gt;</div><pre class="tlthink">${esc(e.think)}</pre></div>
+      <div><div class="label">Rewrite sent to BM25</div><p class="rw tlrw">${rewrite}</p></div>
+      <div><div class="label">Terms BM25 searches</div><div class="terms" style="margin:4px 0 0;min-height:38px">${e.terms.map(t => `<span class="term">${esc(t)}</span>`).join('')}</div></div>
+      <div><div class="label">Reward under standard BM25</div><div class="score">${e.reward.toFixed(2)}</div></div></div>`;
+  }).join('');
+  tlDrawChart();
+}
+function tlStop() { clearInterval(TL.timer); TL.timer = null; }
+function tlPlay() {
+  if (TL.timer) return;
+  if (TL.s >= TL.d.steps.length - 1) TL.s = 0;
+  TL.timer = setInterval(() => {
+    if (TL.s >= TL.d.steps.length - 1) { tlStop(); tlRender(); if (TL.onDone) TL.onDone(); return; }
+    TL.s++; tlRender();
+  }, TL.stepMs);
+  tlRender();
+}
+$('#tlChips').addEventListener('click', ev => { const b = ev.target.closest('[data-i]'); if (b) { TL.q = +b.dataset.i; tlRender(); } });
+$('#tlStep').addEventListener('input', ev => { tlStop(); TL.s = +ev.target.value; tlRender(); });
+$('#tlPlay').addEventListener('click', () => { if (TL.timer) { tlStop(); tlRender(); } else tlPlay(); });
+new ResizeObserver(tlDrawChart).observe(tlSvg);
+const tlReady = fetch('timeline.json').then(r => r.json()).then(d => { TL.d = d; $('#tlStep').max = d.steps.length - 1; tlRender(); })
+  .catch(() => { $('#tlCols').innerHTML = '<p>Could not load timeline.json. Serve this folder over HTTP (python3 -m http.server) rather than opening the file directly.</p>'; });
 }
 </script>
 </body>
