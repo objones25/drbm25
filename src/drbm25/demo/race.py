@@ -40,13 +40,13 @@ CASE_STUDIES: Final[tuple[CaseStudy, ...]] = (
     CaseStudy(
         "dev-663",
         "'How far' to 'distance'",
-        "Normal rewrites 'how far' as 'distance between' in 31 of 32 samples. "
-        "Count-once keeps 'far' in 10 of 32, and those miss.",
+        "The standard-BM25 model rewrites 'how far' as 'distance between' in 31 of 32 samples. "
+        "The count-once model keeps 'far' in 10 of 32, and those miss.",
     ),
     CaseStudy(
         "dev-165",
         "Answers the question",
-        "Normal's most common rewrite (5 of 32 samples) writes the answer, 'karyotype', into the query.",
+        "The standard-BM25 model writes the answer, 'karyotype', into the query in 5 of 32 samples.",
     ),
     CaseStudy(
         "dev-1571",
@@ -56,7 +56,8 @@ CASE_STUDIES: Final[tuple[CaseStudy, ...]] = (
     CaseStudy(
         "dev-638",
         "'How many' to 'number'",
-        "Normal keeps 'how many'; count-once writes 'number of'.",
+        "The standard-BM25 model's most common rewrite (9 of 32 samples) keeps 'how many'. "
+        "The count-once model writes 'number of' in 30 of 32.",
     ),
 )
 

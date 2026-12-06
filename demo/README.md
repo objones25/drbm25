@@ -19,12 +19,13 @@ internet only for the Geist web font; without it the browser uses a system font.
 
 Sections, top to bottom:
 
-1. **Side by side.** Four case-study queries. Each column types out one policy's reasoning, then its
+1. Side by side: four case-study queries. Each column types out one policy's reasoning, then its
    rewrite, the terms BM25 searches, the top 10 and nDCG@10. Keys: space plays or pauses, R restarts.
-2. **Training timeline.** One validation query at 36 points in training, for both runs, under the
+2. Training timeline: one validation query at 36 points in training, for both runs, under the
    validation nDCG curves.
-3. **Step-by-step rollouts.** Query, `<think>`, rewrite, BM25 terms, top 10, reward. Keys: ← → step,
-   1–8 pick an example, U / N / C switch between the untrained, normal and count_once models.
+3. Step-by-step rollouts: query, `<think>`, rewrite, BM25 terms, top 10, reward. Keys: ← → step,
+   1–8 pick an example, U / N / C switch between the untrained model, the one trained with standard BM25 (N) and the one
+   trained with count-once BM25 (C).
 4. Reward, the repeated-term loophole, headline results, and a table of all 2,305 test queries.
 
 `http://localhost:8000/?autoplay=1` plays the four case studies and then the timeline with no input.
@@ -61,8 +62,8 @@ uv run python -m drbm25.demo.build --index-dir indexes/msmarco_800k --data-dir d
 ```
 
 Add `--only showcase`, `--only race` or `--only timeline` to rebuild one part. Downloads are cached in
-`demo/.cache/` (ignored by git). The full build takes about four minutes on a laptop, nearly all of it
-the 13,800 BM25 searches.
+`demo/.cache/` (ignored by git). Nearly all of the build time is the roughly 13,400 BM25 searches that
+re-score the test set.
 
 The case studies are listed in `CASE_STUDIES` in `src/drbm25/demo/race.py`.
 
@@ -73,6 +74,19 @@ python3 -m http.server -d demo/site 8000 &
 uv run --with playwright python -m playwright install chromium    # once
 uv run --with playwright python demo/scripts/record_video.py \
   --url 'http://localhost:8000/?autoplay=1' --out demo/video/drbm25_demo.webm
+ffmpeg -i demo/video/drbm25_demo.webm -c:v libx264 -crf 23 -preset medium -pix_fmt yuv420p \
+  -movflags +faststart demo/video/drbm25_demo.mp4
 ```
 
-Playwright is not a project dependency; `uv run --with playwright` supplies it for these commands.
+The committed video is `demo/video/drbm25_demo.mp4`: silent, 1920x1080, 2 min 24 s. The `.webm` that
+Playwright writes is ignored by git; the last command converts it. Playwright is not a project dependency;
+`uv run --with playwright` supplies it for these commands.
+
+## Publish to GitHub Pages
+
+The repository's Pages site serves the `gh-pages` branch, which holds a copy of `demo/site`. After the
+page or its data changes and is committed, update the copy:
+
+```bash
+git push origin "$(git subtree split --prefix demo/site HEAD)":refs/heads/gh-pages --force
+```
