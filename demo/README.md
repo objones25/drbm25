@@ -1,14 +1,21 @@
 # DeepRetrieval BM25 demo
 
-A static page for the course presentation. It compares the two PPO checkpoints
+A static page for the course presentation, hosted at https://objones25.github.io/drbm25/ (open it in a
+desktop browser; nothing to install). It compares the two PPO checkpoints
 ([normal](https://huggingface.co/objones25/drbm25-qwen2.5-3b-normal),
 [count_once](https://huggingface.co/objones25/drbm25-qwen2.5-3b-count_once)) on MS MARCO-Science.
 Nothing runs live: the page reads four JSON files of recorded model output.
+
+This is part of the CS291A project by Sofija Dimitrijevic, Owen Jones and Hanzhong Cao. The project
+[README](../README.md) covers the code and the input data; the report is
+[report/final_report.pdf](../report/final_report.pdf), and its section 7 lists which view shows which finding.
 
 The original page (step-by-step rollouts, reward, loophole, results, explorer) was written by hcz. The
 side-by-side view, the training timeline, autoplay and the build code in `src/drbm25/demo/` were added here.
 
 ## Present it
+
+There is nothing to build. From the repository root, with Python 3:
 
 ```bash
 python3 -m http.server -d demo/site 8000     # then open http://localhost:8000
@@ -49,6 +56,34 @@ Sections, top to bottom:
 - The build re-scores every dev query and recorded rewrite on the local index and stops if any nDCG@10
   differs from the recorded evaluation. On the last build: 2,305 queries, 0 mismatches, mean nDCG@10
   0.3877 (original query), 0.3967 (normal), 0.3961 (count_once).
+
+## Data files
+
+The page reads the four files in `demo/site/`. In all of them a question id such as `dev-663` is line 663 of the
+dataset's `dev.jsonl`, `terms` are a query's words after BM25's analyzer (lowercased, stopwords dropped, stemmed,
+repeats kept), and a passage in a top-10 list is `{"id", "score", "rel", "text"}`: passage id, BM25 score, whether
+it is the relevant passage, and its text (cut to a fixed length).
+
+- `race.json` (side by side): `cases`, a list of 4. Each case has `qid`, `label`, `caption`, `query`, `relevant`
+  (the relevant passages as `{"id", "text"}`), `raw_ndcg` (nDCG@10 of the question as asked) and `policies` with keys
+  `untrained`, `normal`, `count_once`. A policy has `n_samples`, `n_format_errors`, `mean_ndcg` over its samples,
+  `main` (the rewrite shown: `rewrite`, `count` of samples that gave it, `think`, `terms`, `ndcg`, `top`) and
+  `others` (up to 3 more distinct rewrites as `{"rewrite", "count", "ndcg"}`; empty for the untrained model).
+- `timeline.json` (training timeline): `steps` (the 36 validation steps), `queries` (8 validation questions),
+  `val[run]` (36 pairs `[step, validation nDCG@10]`) and `runs[run][i][j]`, the response of `run` at `steps[i]` to
+  `queries[j]`: `think`, `rewrite`, `format_error`, `terms`, `reward`. `run` is `normal` or `count_once`.
+- `showcase.json` (step-by-step rollouts): `prompt_template` and `examples`, a list of 15. Each example has `qid`,
+  `query`, `relevant` and `sources` with keys `original`, `untrained`, `normal`, `count_once`. A source has
+  `rewrite`, `terms`, `top`, `reward`, and the nDCG@10 and rank of the relevant passage under each scorer
+  (`ndcg_normal`, `rank_normal`, `ndcg_count_once`, `rank_count_once`); the three model sources also have the full
+  `response`, its `think` text and `format_error`.
+- `explorer.json` (table of every test query): 2,305 rows of 10 values, in order: question number, question, then
+  rank of the relevant passage and nDCG@10 for the question as asked, then rewrite, rank and nDCG@10 for the normal
+  model, then the same three for the count_once model. Ranks and scores are under standard BM25. A rank is null
+  when the relevant passage is not in the top 1,000; a rewrite is null when the response was malformed.
+
+`demo/traces.json` is an input of the build, not read by the page: `prompt_template` and `traces[qid]`, the raw
+greedy response text of `untrained`, `normal` and `count_once` for 16 questions.
 
 ## Rebuild the data
 

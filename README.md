@@ -3,6 +3,41 @@
 PPO training of an LLM query rewriter with a BM25 reward: a CS291A class project that reproduces and extends the MS MARCO-Science
 BM25 result of DeepRetrieval (Jiang et al., 2025, [arXiv:2503.00223](https://arxiv.org/abs/2503.00223)).
 
+Project partners (CS291A, Fall 2026): Sofija Dimitrijevic, Owen Jones, Hanzhong Cao. Sofija Dimitrijevic wrote most of
+the report; Owen Jones wrote the training and evaluation code, ran training and evaluated the results; Owen Jones and
+Hanzhong Cao wrote the demo.
+
+## What is in this directory
+
+| Item | Where |
+|---|---|
+| Final report (PDF, 6 pages with references) | [report/final_report.pdf](report/final_report.pdf) |
+| Slides | `report/drbm25_results.pptx`, PDF preview `report/drbm25_results_preview.pdf` |
+| Demo page | https://objones25.github.io/drbm25/, source in `demo/site/`, guide in [demo/README.md](demo/README.md) |
+| Demo video (silent, 2 min 24 s) | `demo/video/drbm25_demo.mp4` |
+| Code | `src/drbm25/` (package), `tests/`, `scripts/`, `configs/` |
+| Numbers and figures behind the report and slides | `report/data/*.json`, `report/figures/*.png` |
+| The raw-query baseline with its command and checks | [docs/results.md](docs/results.md) |
+| Earlier, longer Markdown write-up (archived) | [report/archive/REPORT.md](report/archive/REPORT.md) |
+
+Not in this directory, because of size: the MS MARCO-Science files and the BM25 index (downloaded and built by one
+command, see "Rebuild the data and the baseline"), the two trained models
+([normal](https://huggingface.co/objones25/drbm25-qwen2.5-3b-normal),
+[count_once](https://huggingface.co/objones25/drbm25-qwen2.5-3b-count_once)) and the sampled rewrites
+([objones25/drbm25-rewrites](https://huggingface.co/datasets/objones25/drbm25-rewrites)), all three on Hugging Face.
+
+Where the report covers each required item:
+
+| Required item | Report section |
+|---|---|
+| Objectives and challenges | 1 |
+| State-of-the-art techniques used, with full citations | 2 and References |
+| Key algorithms and techniques, with examples | 3 (BM25, PPO, one training step walked through) |
+| Data set, metrics, evaluation results and findings | 4 |
+| Contribution compared with the papers used | 1 (last paragraph) |
+| Efforts and relation to the class material | 5 |
+| Code and data sets used; building and running the demo | 6 and 7 |
+
 ## Results
 
 Our baselines match the paper's (raw query nDCG@10 38.8 in both; untrained model 25.8 vs 25.9); our trained models reach
@@ -15,9 +50,32 @@ the two reach nDCG@10 0.397 and 0.396 (raw query 0.388, untrained model 0.258); 
 scored those rewrites lower than count-once BM25), so the two rewards trained nearly the same thing, but the policies
 still differ in determinism, reasoning template and wording.
 
-Write-up: [report/REPORT.md](report/REPORT.md). Slides: `report/drbm25_results.pptx`. Presentation page: [demo/README.md](demo/README.md).
+Report: [report/final_report.pdf](report/final_report.pdf). Slides: `report/drbm25_results.pptx`. Demo: [demo/README.md](demo/README.md).
+
+## How to inspect this work
+
+There are three levels, from no setup to a full rerun.
+
+1. Read and watch, nothing to install: the report, the slides, the demo at https://objones25.github.io/drbm25/ (a
+   desktop browser), and the video `demo/video/drbm25_demo.mp4`. Section 7 of the report lists which demo views show
+   which finding.
+2. Run the demo locally. It needs only Python 3 and a browser; nothing runs live, the page reads recorded model output:
+
+   ```bash
+   python3 -m http.server -d demo/site 8000     # then open http://localhost:8000
+   ```
+
+3. Install and run the code: "Setup", then "End-to-end smoke test" (trains a tiny model on CPU under both rewards and
+   evaluates it), then "Rebuild the data and the baseline" (reproduces the raw-query row of the results table on CPU).
+
+Training and evaluating the 3B model itself needs two large GPUs; the reported runs used 2x RTX PRO 6000 96GB on RunPod
+(report, section 1). "A100 layout" and "RunPod launcher" below describe that path, and "Running on SDSC Expanse" a
+smaller LoRA profile.
 
 ## Setup
+
+There is no compile step: the project is a Python package and `uv sync` installs it with pinned dependencies. You need
+`uv`, Java 21 (pyserini runs Lucene in a JVM) and Python 3.12 (pinned in `.python-version`).
 
 ```bash
 java -version          # Java 21 is required by pyserini 2.x
@@ -28,6 +86,59 @@ uv run pytest          # default run deselects gpu and integration tests
 uv run ruff check .
 uv run pyright
 ```
+
+## Rebuild the data and the baseline
+
+The first command downloads MS MARCO-Science (`DeepRetrieval/datasets` on Hugging Face, at the revision pinned in the
+config) into `data/msmarco` and builds the 800,000-passage BM25 index in `indexes/msmarco_800k`. It is safe to re-run:
+an existing index is checked, not rebuilt. The next two score the 2,305 raw test queries (CPU, no model) and write the
+table. Expected: nDCG@10 0.3877 under both scorers, the "Raw query" row of the report's Table 1.
+
+```bash
+uv run python scripts/prepare_data.py --config configs/runpod_a100_full.yaml \
+  --set retrieval.index_dir=indexes/msmarco_800k --set data.data_dir=data/msmarco
+uv run python -m drbm25.eval.run_eval --config configs/runpod_a100_full.yaml --source original \
+  --out original.jsonl --set retrieval.index_dir=indexes/msmarco_800k --set data.data_dir=data/msmarco
+uv run python -m drbm25.eval.report --inputs original.jsonl --out report_original.md
+```
+
+The untrained and trained rows need a GPU: `run_eval --source untrained`, and `--source checkpoint --checkpoint
+runs/<run>/best` for a trained run (`python -m drbm25.eval.run_eval --help`).
+
+## Data formats
+
+Input data (downloaded, not committed):
+
+- `data/msmarco/raw_data/msmarco/msmarco_science/{train,dev}.jsonl`: one question per line,
+  `{"question": "what is probability biology", "docs_id": ["7777221"]}`. `docs_id` lists the relevant passage ids.
+  The code names a question by file and line number: `dev-4` is line 4 of `dev.jsonl`. `train.jsonl` has 22,416
+  questions (500 held out for validation), `dev.jsonl` has 2,305 and is the test set.
+- `data/msmarco/raw_data/msmarco/collection_800k.tsv`: one passage per line, `<passage id><TAB><text>`.
+- `indexes/msmarco_800k/`: the Lucene index pyserini builds from that file, plus `INDEX_INFO.json` (`n_docs`,
+  `checksum`, `hf_revision`, `built_at`).
+
+Output of the code:
+
+- Evaluation files (`run_eval`, one `.jsonl` per source): a first line `{"header": {...}}` saying where the scores
+  came from (source, checkpoint, config sha256, seed, git sha, and for a trained policy its best step and validation
+  scores), then one line per test question with `qid`, `source` (`original`, `untrained`, `trained-normal` or
+  `trained-count_once`), `query_text`, `rewrite_text` (null for the raw query), `format_error` (null, or why the
+  response was malformed), `terms` (the query after BM25's analyzer, repeats kept), `ndcg_normal` and
+  `ndcg_count_once` (nDCG@10 under standard and count-once BM25), `search_error` and `think_chars`. Each published
+  model repo holds its file as `provenance/trained-<mode>.jsonl`.
+- Sampled rewrites (`drbm25.eval.sample`; published as the `objones25/drbm25-rewrites` dataset): Parquet shards
+  `<source>/shard-<k>.parquet`, one row per sampled response, with the columns of `SampleRow` in
+  `src/drbm25/eval/sample_db.py`: the question, the response, its reasoning and rewrite, the analyzed terms, the top
+  passages and scores under both scorers, both nDCG@10 values, and the model revision and seed.
+- A training run directory: see "What a training run leaves behind".
+
+Committed data:
+
+- `report/data/training.json`: per-step training and validation metrics of the two runs. `sampling.json`: the
+  statistics of the 32-samples-per-question analysis. `examples.json`: the example questions and rewrites quoted in
+  the write-up. All three are written by `scripts/report_data.py`.
+- `demo/site/*.json` and `demo/traces.json`: the recorded model output the demo page shows; their fields are listed
+  in [demo/README.md](demo/README.md#data-files).
 
 ## End-to-end smoke test (CPU, no downloads)
 
@@ -105,7 +216,7 @@ uv run python -m drbm25.publish --run-dir RUN_DIR [--eval-jsonl F] [--report F] 
 ```
 
 The RunPod launcher runs this for both runs after the report; on Expanse run it from the login node (step 8
-above). It needs `HF_TOKEN` in the environment with write access, checked with `whoami` before anything is
+of "Running on SDSC Expanse"). It needs `HF_TOKEN` in the environment with write access, checked with `whoami` before anything is
 created or uploaded. Each run goes to its own repo, private unless `--public`:
 `<your user>/drbm25-<model>-<reward mode>`, for example `drbm25-qwen2.5-3b-normal` (RunPod, full fine-tune) or
 `drbm25-qwen2.5-1.5b-lora-count_once` (Expanse, LoRA). What is uploaded:
@@ -208,7 +319,7 @@ create the pod the way `launch.sh` does (same image, volume and secrets, `pod_bo
 set `DRBM25_ENTRY=scripts/runpod/run_sampling.sh`; the bootstrap only accepts a script directly under
 `scripts/runpod/`. The 2026-11-22 run took about 2.3 hours on one RTX PRO 4500 (about $1.70).
 
-To rebuild the write-up and slides from the training logs and the sampled-rewrite dataset:
+To rebuild the numbers, figures and slides from the training logs and the sampled-rewrite dataset:
 
 ```bash
 uv run python scripts/report_data.py --wandb WANDB_DIR --metrics METRICS_DIR --db DB_DIR  # report/data, report/figures
