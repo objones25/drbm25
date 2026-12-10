@@ -1,4 +1,4 @@
-"""Compute every number and figure used by report/REPORT.md and the slide deck.
+"""Compute every number and figure used by report/archive/REPORT.md and the slide deck.
 
 Inputs (downloaded beforehand):
   --wandb DIR    <run_id>_history.json / _config.json for the two training runs, and the eval tables of the report run
